@@ -1,0 +1,210 @@
+// =============================================================================
+// File        : powerbi/measures.dax
+// Project     : Northgate Retail BI
+// Author      : Erinder Simakaj
+// Description : All 12 DAX measures for the Northgate Retail Power BI report.
+//               Paste each measure into the appropriate table in Power BI Desktop
+//               (Model view > right-click table > New measure).
+//
+// Suggested home table: _Measures (a blank calculated table, keeps the Fields
+//                        pane clean)
+//
+// Data model assumptions:
+//   FACT_SALES          connected to DIM_DATE, DIM_STORE, DIM_PRODUCT (many:1)
+//   FACT_INVENTORY      connected to DIM_DATE, DIM_STORE, DIM_PRODUCT (many:1)
+//   DIM_DATE.DATE_KEY   is the relationship key (integer YYYYMMDD)
+//   DIM_DATE.CAL_DATE   is a Date column used for time intelligence
+//   Row-Level Security  applied on DIM_STORE[REGION] where needed
+// =============================================================================
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 01 · NET SALES
+// Sum of NET_AMOUNT across all selected sales lines.
+// ─────────────────────────────────────────────────────────────────────────────
+Net Sales =
+SUM( FACT_SALES[NET_AMOUNT] )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 02 · GROSS MARGIN £
+// Revenue minus cost of goods sold.
+// ─────────────────────────────────────────────────────────────────────────────
+Gross Margin =
+SUM( FACT_SALES[NET_AMOUNT] ) - SUM( FACT_SALES[COST_AMOUNT] )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 03 · GROSS MARGIN %
+// Avoid division by zero when no sales exist in the filtered context.
+// ─────────────────────────────────────────────────────────────────────────────
+Gross Margin % =
+DIVIDE(
+    [Gross Margin],
+    [Net Sales],
+    BLANK()         -- returns BLANK (shows as empty) rather than an error
+)
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 04 · UNITS SOLD
+// Sum of transaction-line quantities.
+// ─────────────────────────────────────────────────────────────────────────────
+Units Sold =
+SUM( FACT_SALES[QTY] )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 05 · TRANSACTIONS
+// Count of distinct transaction IDs (basket count). Each basket can have
+// multiple lines (one per SKU), so DISTINCTCOUNT on TXN_ID collapses them.
+// ─────────────────────────────────────────────────────────────────────────────
+Transactions =
+DISTINCTCOUNT( FACT_SALES[TXN_ID] )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 06 · AVERAGE BASKET VALUE
+// Net Sales divided by basket count. BLANK when no transactions.
+// ─────────────────────────────────────────────────────────────────────────────
+Avg Basket Value =
+DIVIDE( [Net Sales], [Transactions], BLANK() )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 07 · YoY GROWTH %
+// Year-over-year growth using SAMEPERIODLASTYEAR. Requires a continuous Date
+// table with no gaps (DIM_DATE covers all days in the fiscal range).
+//
+// SAMEPERIODLASTYEAR shifts the current filter context back exactly 52 weeks
+// for a week-level report or 12 months for a month-level report, automatically
+// matching the granularity of the visual's date axis.
+// ─────────────────────────────────────────────────────────────────────────────
+YoY Growth % =
+VAR CurrentSales = [Net Sales]
+VAR PriorSales   =
+    CALCULATE(
+        [Net Sales],
+        SAMEPERIODLASTYEAR( DIM_DATE[CAL_DATE] )
+    )
+RETURN
+    DIVIDE( CurrentSales - PriorSales, PriorSales, BLANK() )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 08 · CLOSING ON HAND (semi-additive)
+// Inventory cannot be summed across time periods — only the most-recent
+// snapshot is meaningful. LASTNONBLANK finds the last date in the current
+// filter context that has inventory data, then uses CALCULATE to evaluate
+// SUM(ON_HAND_QTY) at that single date.
+//
+// This correctly handles:
+//   - Month-to-date views: shows the last snapshot in the month-to-date window
+//   - Full-year total: shows closing stock on the last day of the year, not
+//     the sum of 52 weekly snapshots (which would be ~52× too large)
+// ─────────────────────────────────────────────────────────────────────────────
+Closing On Hand =
+CALCULATE(
+    SUM( FACT_INVENTORY[ON_HAND_QTY] ),
+    LASTNONBLANK(
+        DIM_DATE[CAL_DATE],
+        CALCULATE( SUM( FACT_INVENTORY[ON_HAND_QTY] ) )
+    )
+)
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 09 · STOCKOUT RATE %
+// Proportion of store-SKU combinations showing zero on-hand at the latest
+// inventory snapshot. Uses the same LASTNONBLANK pattern to find the most
+// recent snapshot date, then counts zero-on-hand lines vs. total lines.
+// ─────────────────────────────────────────────────────────────────────────────
+Stockout Rate % =
+VAR LastSnapDate =
+    LASTNONBLANK(
+        DIM_DATE[CAL_DATE],
+        CALCULATE( SUM( FACT_INVENTORY[ON_HAND_QTY] ) )
+    )
+VAR TotalCombinations =
+    CALCULATE(
+        COUNTROWS( FACT_INVENTORY ),
+        DIM_DATE[CAL_DATE] = LastSnapDate
+    )
+VAR StockoutLines =
+    CALCULATE(
+        COUNTROWS( FACT_INVENTORY ),
+        DIM_DATE[CAL_DATE] = LastSnapDate,
+        FACT_INVENTORY[ON_HAND_QTY] = 0
+    )
+RETURN
+    DIVIDE( StockoutLines, TotalCombinations, BLANK() )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 10 · STOCK COVER DAYS
+// How many days of current sales rate the closing inventory covers.
+// Uses trailing-28-day average daily sales to smooth spikes.
+// BLANK when there are no sales in the trailing window (new SKUs, season gaps).
+// ─────────────────────────────────────────────────────────────────────────────
+Stock Cover Days =
+VAR ClosingStock = [Closing On Hand]
+VAR LastDate =
+    MAX( DIM_DATE[CAL_DATE] )
+VAR Window28Start =
+    LastDate - 27
+VAR Units28d =
+    CALCULATE(
+        SUM( FACT_SALES[QTY] ),
+        DIM_DATE[CAL_DATE] >= Window28Start,
+        DIM_DATE[CAL_DATE] <= LastDate
+    )
+VAR AvgDailySales =
+    DIVIDE( Units28d, 28, BLANK() )
+RETURN
+    DIVIDE( ClosingStock, AvgDailySales, BLANK() )
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KPI 11 · SELL-THROUGH %
+// Units sold in the period divided by (units sold + closing on-hand).
+// A high sell-through indicates strong demand relative to available stock.
+// ─────────────────────────────────────────────────────────────────────────────
+Sell-Through % =
+DIVIDE(
+    [Units Sold],
+    [Units Sold] + [Closing On Hand],
+    BLANK()
+)
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HELPER · PRIOR YEAR NET SALES (used in YoY sparklines)
+// Standalone measure, not a KPI on its own. Useful as a reference line in
+// line charts showing current vs. prior year trend.
+// ─────────────────────────────────────────────────────────────────────────────
+Prior Year Net Sales =
+CALCULATE(
+    [Net Sales],
+    SAMEPERIODLASTYEAR( DIM_DATE[CAL_DATE] )
+)
+
+
+// =============================================================================
+// ROW-LEVEL SECURITY (RLS) FILTER EXPRESSION
+// Apply in Power BI Desktop: Modelling tab > Manage Roles > New Role
+//
+// Role name  : RegionalManager
+// Table      : DIM_STORE
+// DAX filter : [REGION] = USERPRINCIPALNAME()
+//
+// This assumes that each regional manager's UPN exactly matches the REGION
+// value in DIM_STORE (e.g. "north@northgate-retail.co.uk" maps to "North").
+// In practice, replace USERPRINCIPALNAME() with a lookup to a user–role
+// mapping table when UPN ≠ region value.
+//
+// [REGION] = LOOKUPVALUE(
+//     UserRoles[REGION],
+//     UserRoles[EMAIL],
+//     USERPRINCIPALNAME()
+// )
+// =============================================================================

@@ -1,0 +1,85 @@
+# ============================================================
+# Northgate Retail BI — .gitignore
+# ============================================================
+
+# ── Credentials and secrets ─────────────────────────────────
+*.env
+.env.*
+*.secret
+secrets/
+credentials/
+*connection*.json
+*password*
+*passwd*
+wallet/
+tnsnames.ora
+sqlnet.ora
+
+# ── Oracle client and SQL Developer ─────────────────────────
+*.dmp
+*.log
+*.trc
+.sql_history
+sql_history
+sqldeveloper/
+
+# ── Power BI ────────────────────────────────────────────────
+*.pbix
+*.pbit
+powerbi/exports/*.pdf
+powerbi/exports/*.xlsx
+
+# ── Tableau ─────────────────────────────────────────────────
+*.twb
+*.twbx
+*.tde
+*.hyper
+*.tdsx
+
+# ── Excel / Office ──────────────────────────────────────────
+*.xlsx
+*.xlsm
+*.xls
+~$*
+*.tmp
+
+# ── Generated CSV exports ───────────────────────────────────
+excel/stock_extract_*.csv
+
+# ── macOS ───────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ── Windows ─────────────────────────────────────────────────
+Thumbs.db
+desktop.ini
+
+# ── Python (if used for data scripts) ───────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+
+# ── Node.js (if used for tooling) ───────────────────────────
+node_modules/
+npm-debug.log*
+
+# ── IDE ─────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.iml
+*.suo
+*.user
+
+# ── Diagrams source (keep PNG exports only) ─────────────────
+diagrams/*.drawio
+diagrams/*.vsdx
+
+# ── Test output ─────────────────────────────────────────────
+tests/output/
+tests/*.csv
